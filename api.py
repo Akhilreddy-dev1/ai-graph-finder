@@ -701,15 +701,16 @@ async def chat(request: Request):
         except Exception:
             parsed_context = None
 
+    groq_err = None
     if client and question.strip():
         try:
             system = (
-                "You are an expert math and data visualization assistant. "
-                "Help users understand graphs, equations, derivatives/slopes, and data trends. "
-                "Structure answers with clear markdown bullet points and concise math formulas."
+                "You are an expert engineering mechanics, mathematics, and data visualization assistant. "
+                "Help users understand graphs, equations, 3D mechanics diagrams (rods, beams, inclined planes, vectors, projectiles), "
+                "derivatives/slopes, and data trends. Give clear, concise, structured plain-text answers without emojis."
             )
             if graph_context:
-                system += f"\n\nCurrent graph data: {graph_context}"
+                system += f"\n\nCurrent active graph/diagram context: {str(graph_context)[:4000]}"
 
             completion = client.chat.completions.create(
                 model=CHAT_MODEL,
@@ -717,21 +718,35 @@ async def chat(request: Request):
                     {"role": "system", "content": system},
                     {"role": "user", "content": question},
                 ],
-                temperature=0.4,
+                temperature=0.35,
             )
             return {"reply": completion.choices[0].message.content, "engine": "groq_llama_3.3"}
-        except Exception:
-            pass
+        except Exception as exc:
+            groq_err = groq_detail(exc, "chat")
 
     if parsed_context:
-        reply = analyze_graph_locally(parsed_context, question)
+        if isinstance(parsed_context, dict) and parsed_context.get("mechanics"):
+            m = parsed_context["mechanics"]
+            label = parsed_context.get("label", "3D Mechanics Diagram")
+            lines = [f"Mechanics analysis — {label}", ""]
+            for k, v in m.items():
+                if k in {"tList", "vectors", "loads"}:
+                    continue
+                lines.append(f"- {k}: {v}")
+            reply = "\n".join(lines)
+        else:
+            reply = analyze_graph_locally(parsed_context, question)
     else:
         reply = (
             f"No dataset loaded\n\n"
             f"Query: \"{question}\"\n\n"
-            f"Select a preset or digitize a chart image to inspect slopes, extrema, regression equations, and extrapolations."
+            f"Plug in a dataset, equation, or 3D mechanics question to inspect slopes, forces, reactions, and regressions."
         )
-    return {"reply": reply, "engine": "built_in_math_ai"}
+    return {
+        "reply": reply,
+        "engine": "built_in_math_ai",
+        "warning": groq_err,
+    }
 
 
 @app.get("/api/nodes")

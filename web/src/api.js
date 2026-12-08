@@ -90,11 +90,48 @@ export async function fetchDemoGraph(preset = "growth") {
   }
 }
 
+export const getGroqKey = () => {
+  try {
+    return localStorage.getItem("agf_groq_key") || ""
+  } catch {
+    return ""
+  }
+}
+
+export const setGroqKey = (key) => {
+  try {
+    if (key && key.trim()) localStorage.setItem("agf_groq_key", key.trim())
+    else localStorage.removeItem("agf_groq_key")
+  } catch {}
+}
+
+function compactGraphContext(graphContext) {
+  if (!graphContext) return null
+  const { surface, ...rest } = graphContext
+  return {
+    ...rest,
+    x: Array.isArray(rest.x) ? rest.x.slice(0, 60) : rest.x,
+    y: Array.isArray(rest.y) ? rest.y.slice(0, 60) : rest.y,
+    z: Array.isArray(rest.z) ? rest.z.slice(0, 60) : rest.z,
+    ...(surface
+      ? {
+          surface: {
+            expr: surface.expr,
+            range: surface.range,
+            minZ: Number(surface.minZ?.toFixed?.(3) ?? surface.minZ),
+            maxZ: Number(surface.maxZ?.toFixed?.(3) ?? surface.maxZ),
+          },
+        }
+      : {}),
+  }
+}
+
 export async function analyzeImage(file, apiKey = "") {
   try {
+    const key = apiKey || getGroqKey()
     const form = new FormData()
     form.append("file", file)
-    if (apiKey) form.append("api_key", apiKey)
+    if (key) form.append("api_key", key)
     const res = await fetch(apiUrl("/api/analyze-image"), {
       method: "POST",
       body: form,
@@ -142,10 +179,12 @@ export async function chatWithAI(question, graphContext = null, apiKey = "", ext
   }
 
   try {
+    const key = apiKey || getGroqKey()
+    const compact = compactGraphContext(graphContext)
     const payload = {
       question: question.trim(),
-      graph_context: graphContext ? JSON.stringify(graphContext) : null,
-      api_key: apiKey || null,
+      graph_context: compact ? JSON.stringify(compact) : null,
+      api_key: key || null,
     }
 
     const res = await fetch(apiUrl("/api/chat"), {
@@ -253,8 +292,46 @@ function clientSideExtractGraph(name) {
 }
 
 export function clientSideAnalyzeGraph(data, question) {
-  if (!data || !data.x || !data.y || data.x.length === 0) {
-    return "Load a preset or digitize a chart image first to run calculations."
+  if (!data) {
+    return "Load a dataset, equation, or 3D mechanics diagram first to run calculations."
+  }
+
+  // Mechanics-aware local explanation
+  if (data.mechanics) {
+    const m = data.mechanics
+    if (m.kind === "rod") {
+      if (m.rodType === "hinged_cable") {
+        return `Hinged Rod with Cable (${data.label})\n\n- Length L = ${m.length} m, Mass m = ${m.mass} kg, Angle θ = ${m.angleDeg}°\n- Self-weight: mg = ${m.weight} N (acting at L/2)\n- Tip load: P = ${m.load} N\n- Moment equilibrium ΣM_hinge = 0 → Cable tension T = ${m.tension} N\n- Hinge reaction: Hx = ${m.hx} N, Hy = ${m.hy} N, |H| = ${m.hingeReaction} N`
+      }
+      if (m.rodType === "cantilever") {
+        return `Cantilever Rod (${data.label})\n\n- Length L = ${m.length} m, Mass m = ${m.mass} kg (mg = ${m.weight} N), Tip load P = ${m.load} N\n- Vertical equilibrium ΣFy = 0 → Wall reaction RA = ${m.reactionY} N\n- Fixed-end bending moment: MA = mg(L/2) + P·L = ${m.reactionMoment} N·m`
+      }
+      if (m.rodType === "suspended") {
+        return `Suspended Rod (${data.label})\n\n- Length L = ${m.length} m, Self-weight mg = ${m.weight} N, Load P = ${m.load} N at x = ${m.loadPos} m\n- Cable tensions: T1 = ${m.t1} N (left), T2 = ${m.t2} N (right)`
+      }
+      if (m.rodType === "axial") {
+        return `Axial Tension Rod (${data.label})\n\n- Length L = ${m.length} m, Diameter d = ${m.diameterMm} mm, Axial force F = ${m.load} N\n- Normal stress σ = F/A = ${m.stressMPa} MPa\n- Elongation ΔL = FL/(AE) = ${m.elongationMm} mm (steel E = 200 GPa)`
+      }
+      if (m.rodType === "torsion") {
+        return `Torsion Shaft (${data.label})\n\n- Length L = ${m.length} m, Diameter d = ${m.diameterMm} mm, Torque T = ${m.torque} N·m\n- Max shear stress τmax = Tr/J = ${m.maxShearMPa} MPa\n- Angle of twist φ = TL/(JG) = ${m.twistDeg}° (steel G = 79 GPa)`
+      }
+    }
+    if (m.kind === "inclined_plane") {
+      return `Inclined Plane FBD (${data.label})\n\n- Weight: mg = ${m.weight} N (parallel component mg·sinθ = ${m.weightParallel} N)\n- Normal force: N = mg·cosθ = ${m.normal} N\n- Friction force: f = ${Math.abs(m.friction)} N (μ = ${m.mu})\n- Applied force: F = ${m.appliedForce} N\n- Net force along incline: Fnet = ${m.netForce} N → a = ${m.acceleration} m/s² (${m.state})`
+    }
+    if (m.kind === "beam") {
+      return `Simply Supported Beam (${data.label})\n\n- Span L = ${m.length} m, Total downward load = ${m.totalLoad} N\n- Support reactions: RA = ${m.ra} N (pin), RB = ${m.rb} N (roller)`
+    }
+    if (m.kind === "vectors" && m.resultant) {
+      return `3D Force Vector Equilibrium (${data.label})\n\n- Forces count: ${m.vectors.length}\n- Resultant R = (${m.resultant.fx}, ${m.resultant.fy}, ${m.resultant.fz}) N\n- Magnitude |R| = ${m.resultant.magnitude} N\n- Direction angles: α = ${m.resultant.alphaDeg}°, β = ${m.resultant.betaDeg}°, γ = ${m.resultant.gammaDeg}°`
+    }
+    if (m.kind === "projectile") {
+      return `3D Projectile Trajectory (${data.label})\n\n- Initial velocity components: vx = ${m.vx} m/s, vy0 = ${m.vy0} m/s, vz0 = ${m.vz0} m/s\n- Flight time T = ${m.flightTime} s\n- Maximum height H = ${m.maxHeight} m\n- Total horizontal range R = ${m.range} m`
+    }
+  }
+
+  if (!data.x || !data.y || data.x.length === 0) {
+    return "Load a dataset, equation, or 3D mechanics diagram first to run calculations."
   }
   const x = data.x
   const y = data.y
