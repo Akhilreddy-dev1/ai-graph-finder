@@ -102,7 +102,7 @@ def validate_session(session_id, token):
     if not session_id or not token:
         return False
     sess = get_session(session_id)
-    return bool(sess and sess.get('token') == token)
+    return bool(sess and secrets.compare_digest(str(sess.get('token', '')), str(token)))
 
 # Node/Link persistence
 

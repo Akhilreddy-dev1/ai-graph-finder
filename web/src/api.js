@@ -128,11 +128,20 @@ export async function fetchSlope(options, graphData) {
   }
 }
 
-export async function chatWithAI(question, graphContext = null, apiKey = "") {
-  try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 9000)
+export async function chatWithAI(question, graphContext = null, apiKey = "", externalSignal = null) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 9000)
 
+  const onExternalAbort = () => controller.abort()
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer)
+      throw new DOMException("Request aborted", "AbortError")
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true })
+  }
+
+  try {
     const payload = {
       question: question.trim(),
       graph_context: graphContext ? JSON.stringify(graphContext) : null,
@@ -145,13 +154,19 @@ export async function chatWithAI(question, graphContext = null, apiKey = "") {
       body: JSON.stringify(payload),
       signal: controller.signal,
     })
-    clearTimeout(timer)
     return await parseResponse(res)
   } catch (e) {
-    // Client-side math AI fallback ensures instant zero-lag response
+    if (externalSignal?.aborted) {
+      throw e
+    }
     return {
       reply: clientSideAnalyzeGraph(graphContext, question),
       engine: "client_fallback_math_ai",
+    }
+  } finally {
+    clearTimeout(timer)
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort)
     }
   }
 }
@@ -239,17 +254,19 @@ function clientSideExtractGraph(name) {
 
 export function clientSideAnalyzeGraph(data, question) {
   if (!data || !data.x || !data.y || data.x.length === 0) {
-    return "Please load or scan a graph first! Once loaded, I can analyze trends, find peaks, formulate regression equations, and forecast future points."
+    return "Load a preset or digitize a chart image first to run calculations."
   }
   const x = data.x
   const y = data.y
-  const n = x.length
-  const yMin = Math.min(...y)
-  const yMax = Math.max(...y)
+  const n = Math.min(x.length, y.length)
+  const yMin = Math.min(...y.slice(0, n))
+  const yMax = Math.max(...y.slice(0, n))
   const xMin = x[y.indexOf(yMin)]
   const xMax = x[y.indexOf(yMax)]
-  const yMean = y.reduce((a, b) => a + b, 0) / n
-  const xMean = x.reduce((a, b) => a + b, 0) / n
+  const yMean = y.slice(0, n).reduce((a, b) => a + b, 0) / n
+  const xMean = x.slice(0, n).reduce((a, b) => a + b, 0) / n
+  const variance = y.slice(0, n).reduce((acc, v) => acc + Math.pow(v - yMean, 2), 0) / n
+  const stdDev = Math.sqrt(variance)
 
   let num = 0
   let den = 0
@@ -260,23 +277,22 @@ export function clientSideAnalyzeGraph(data, question) {
   const slope = den !== 0 ? num / den : 0
   const intercept = yMean - slope * xMean
 
-  // ss_tot and ss_res for R2
   let ssTot = 0
   let ssRes = 0
   for (let i = 0; i < n; i++) {
     ssTot += Math.pow(y[i] - yMean, 2)
     ssRes += Math.pow(y[i] - (slope * x[i] + intercept), 2)
   }
-  const r2 = ssTot > 0 ? Math.max(0, 1 - (ssRes / ssTot)) : 1.0
+  const r2 = ssTot > 0 ? Math.max(0, 1 - ssRes / ssTot) : 1.0
 
   const q = (question || "").toLowerCase()
 
-  // Greetings
-  if (q.includes("hi") || q.includes("hello") || q.includes("hey") || q.includes("who are you")) {
-    return `### 👋 Hello! I'm your Built-in AI Math & Graph Assistant.\n\nI have real-time mathematical awareness of **${data.label || "your active graph"}** (${n} points).\n\nHere are some things you can ask me:\n- *"What is the overall trend?"*\n- *"What are the peak and lowest coordinates?"*\n- *"What is the regression equation ($y = mx + b$)?"*\n- *"Predict the next 3 points"*\n- *"Calculate average and standard deviation"*`
+  // Greetings — match whole words only so "highest" or "which" never matches "hi"
+  if (/\b(hi|hello|hey)\b/.test(q) || q.includes("who are you")) {
+    return `Active dataset: ${data.label || "Graph"} (${n} points)\n\nAvailable queries:\n- Overall trend and linear slope\n- Peak and minimum coordinates\n- Linear regression equation (y = mx + b)\n- Extrapolate next 3 points\n- Mean and standard deviation\n- Local slope at a specific point (e.g. "slope at point 3")`
   }
 
-  // Specific point slope inquiry (e.g. "slope at point 3" or "derivative at x=2" or "slope at node 5")
+  // Specific point slope inquiry
   const pointMatch = q.match(/(?:slope|derivative|gradient).*?(?:at|for|node|point|x\s*=|#)\s*([+-]?\d+(?:\.\d+)?)/i)
   if (pointMatch) {
     const rawVal = parseFloat(pointMatch[1])
@@ -290,40 +306,73 @@ export function clientSideAnalyzeGraph(data, question) {
 
     const ptSlope = calculateSlopeAtPoint({ index: targetIndex, x: targetX }, data)
     if (ptSlope) {
-      const zStr = ptSlope.coordinate.z !== null ? `, Z = ${ptSlope.coordinate.z}` : ""
-      const slopeXZStr = ptSlope.slopeXZ !== null ? `\n- **Depth Slope ($dz/dx$):** \`${ptSlope.slopeXZ}\`` : ""
-      const pitchStr = ptSlope.pitchDeg !== null ? `\n- **Spatial Pitch Angle:** \`${ptSlope.pitchDeg}°\`` : ""
-      return `### 📐 Local Derivative (Slope) at Point #${ptSlope.index + 1}\n\n` +
-        `- **Target Coordinate:** \`(X: ${ptSlope.coordinate.x}, Y: ${ptSlope.coordinate.y}${zStr})\`\n` +
-        `- **Instantaneous Slope ($m = dy/dx$):** \`${ptSlope.slope}\`\n` +
-        `- **Tangent Angle:** \`${ptSlope.angleDeg}°\`\n` +
-        `- **Local Dynamic:** **${ptSlope.description}**${slopeXZStr}${pitchStr}\n` +
-        `- **Tangent Vector:** \`[${ptSlope.tangentVector.join(", ")}]\`\n\n` +
-        `> *Calculated via numerical finite differences on adjacent coordinates.*`
+      const zStr = ptSlope.coordinate.z !== null ? `, z = ${ptSlope.coordinate.z}` : ""
+      const slopeXZStr = ptSlope.slopeXZ !== null ? `\n- Depth slope (dz/dx): ${ptSlope.slopeXZ}` : ""
+      const pitchStr = ptSlope.pitchDeg !== null ? `\n- Spatial pitch: ${ptSlope.pitchDeg}°` : ""
+      return (
+        `Local derivative at point #${ptSlope.index + 1}\n\n` +
+        `- Coordinate: (x = ${ptSlope.coordinate.x}, y = ${ptSlope.coordinate.y}${zStr})\n` +
+        `- Slope (dy/dx): ${ptSlope.slope}\n` +
+        `- Tangent angle: ${ptSlope.angleDeg}°\n` +
+        `- Direction: ${ptSlope.description}${slopeXZStr}${pitchStr}\n` +
+        `- Unit tangent vector: [${ptSlope.tangentVector.join(", ")}]`
+      )
     }
   }
 
-  // Trend inquiry
-  if (q.includes("trend") || q.includes("slope") || q.includes("direction") || q.includes("rate") || q.includes("grow")) {
-    const dir = slope > 0.05 ? "strong upward growth" : slope < -0.05 ? "downward decline" : "stable / oscillating plateau"
-    const net = (y[n - 1] - y[0]).toFixed(2)
-    return `### 📈 Trend Analysis for **${data.label || "Graph"}**\n\n- **Trajectory:** The dataset shows a **${dir}**.\n- **Rate of Change (Slope):** \`${slope > 0 ? "+" : ""}${slope.toFixed(3)}\` Y units per X step.\n- **Linear Correlation ($R^2$):** \`${r2.toFixed(3)}\` (goodness of fit).\n- **Net Change:** \`${net > 0 ? "+" : ""}${net}\` units across the full dataset.\n- **Bounds:** Minimum \`${yMin}\` (at X=${xMin}) to Maximum \`${yMax}\` (at X=${xMax}).`
+  // Mean & standard deviation
+  if (q.includes("std") || q.includes("standard deviation") || q.includes("variance") || q.includes("average") || q.includes("mean")) {
+    return (
+      `Distribution stats — ${data.label || "Graph"}\n\n` +
+      `- Mean y: ${yMean.toFixed(3)}\n` +
+      `- Standard deviation: ${stdDev.toFixed(3)}\n` +
+      `- Variance: ${variance.toFixed(3)}\n` +
+      `- Range: ${yMin} to ${yMax} (span ${(yMax - yMin).toFixed(3)})`
+    )
+  }
+
+  // Peak / Max and Min / Low together
+  if ((q.includes("peak") || q.includes("max") || q.includes("highest") || q.includes("extrema")) &&
+      (q.includes("min") || q.includes("lowest") || q.includes("trough") || q.includes("extrema"))) {
+    return (
+      `Extrema — ${data.label || "Graph"}\n\n` +
+      `- Peak maximum: y = ${yMax} at x = ${xMax} (+${(yMax - yMean).toFixed(2)} vs mean)\n` +
+      `- Trough minimum: y = ${yMin} at x = ${xMin} (${(yMin - yMean).toFixed(2)} vs mean)\n` +
+      `- Total span: ${(yMax - yMin).toFixed(2)}`
+    )
   }
 
   // Peak / Max
   if (q.includes("peak") || q.includes("max") || q.includes("highest") || q.includes("top")) {
-    return `### 🔝 Peak Point in **${data.label || "Graph"}**\n\n- **Maximum Value:** \`${yMax}\`\n- **Occurs at:** Coordinate \`X = ${xMax}\`\n- **Deviation from Mean:** \`+${(yMax - yMean).toFixed(2)}\` units above the average (\`${yMean.toFixed(2)}\`).`
+    return (
+      `Peak value — ${data.label || "Graph"}\n\n` +
+      `- Maximum y: ${yMax}\n` +
+      `- Position: x = ${xMax}\n` +
+      `- Delta from mean: +${(yMax - yMean).toFixed(2)} (mean ${yMean.toFixed(2)})`
+    )
   }
 
   // Min / Low
   if (q.includes("min") || q.includes("lowest") || q.includes("valley") || q.includes("bottom") || q.includes("trough")) {
-    return `### 📉 Minimum Point in **${data.label || "Graph"}**\n\n- **Minimum Value:** \`${yMin}\`\n- **Occurs at:** Coordinate \`X = ${xMin}\`\n- **Deviation from Mean:** \`${(yMin - yMean).toFixed(2)}\` units below the average (\`${yMean.toFixed(2)}\`).`
+    return (
+      `Minimum value — ${data.label || "Graph"}\n\n` +
+      `- Minimum y: ${yMin}\n` +
+      `- Position: x = ${xMin}\n` +
+      `- Delta from mean: ${(yMin - yMean).toFixed(2)} (mean ${yMean.toFixed(2)})`
+    )
   }
 
   // Formula / Equation
   if (q.includes("formula") || q.includes("equation") || q.includes("fit") || q.includes("math") || q.includes("regression")) {
     const sign = intercept >= 0 ? "+" : "-"
-    return `### 📐 Mathematical Model for **${data.label || "Graph"}**\n\nCalculated linear regression model based on ${n} points:\n\n$$y = ${slope.toFixed(3)}x ${sign} ${Math.abs(intercept).toFixed(3)}$$\n\n- **Slope ($m$):** \`${slope.toFixed(4)}\`\n- **Y-Intercept ($c$):** \`${intercept.toFixed(4)}\`\n- **Goodness of Fit ($R^2$):** \`${r2.toFixed(4)}\`\n\n*Tip: Download the generated Python script to plot this regression curve with Plotly.*`
+    return (
+      `Linear regression — ${data.label || "Graph"}\n\n` +
+      `y = ${slope.toFixed(3)}x ${sign} ${Math.abs(intercept).toFixed(3)}\n\n` +
+      `- Slope (m): ${slope.toFixed(4)}\n` +
+      `- Y-intercept (b): ${intercept.toFixed(4)}\n` +
+      `- Goodness of fit (R²): ${r2.toFixed(4)}\n` +
+      `- Sample size: ${n} points`
+    )
   }
 
   // Forecast / Predict
@@ -335,11 +384,40 @@ export function clientSideAnalyzeGraph(data, question) {
     const p2Y = Number((slope * p2X + intercept).toFixed(2))
     const p3X = Number((x[n - 1] + step * 3).toFixed(2))
     const p3Y = Number((slope * p3X + intercept).toFixed(2))
-    return `### 🔮 Forecast Extrapolations for **${data.label || "Graph"}**\n\nProjecting forward along the linear trajectory (\`slope = ${slope.toFixed(3)}\`):\n\n1. **Step 1:** $X = ${p1X} \\implies Y \\approx ${p1Y}$\n2. **Step 2:** $X = ${p2X} \\implies Y \\approx ${p2Y}$\n3. **Step 3:** $X = ${p3X} \\implies Y \\approx ${p3Y}$\n\n> *Note: Forecast assumes current rate of change continues linearly.*`
+    return (
+      `Linear extrapolation — ${data.label || "Graph"}\n\n` +
+      `Projected along slope ${slope >= 0 ? "+" : ""}${slope.toFixed(3)}:\n` +
+      `1. x = ${p1X} → y ≈ ${p1Y}\n` +
+      `2. x = ${p2X} → y ≈ ${p2Y}\n` +
+      `3. x = ${p3X} → y ≈ ${p3Y}\n\n` +
+      `Assumes the current linear rate of change persists.`
+    )
+  }
+
+  // Trend / Slope inquiry
+  if (q.includes("trend") || q.includes("slope") || q.includes("direction") || q.includes("rate") || q.includes("grow")) {
+    const dir = slope > 0.05 ? "upward trend" : slope < -0.05 ? "downward trend" : "flat / oscillating plateau"
+    const netNum = y[n - 1] - y[0]
+    const netStr = `${netNum >= 0 ? "+" : ""}${netNum.toFixed(2)}`
+    return (
+      `Trend analysis — ${data.label || "Graph"}\n\n` +
+      `- Trajectory: ${dir}\n` +
+      `- Linear slope (dy/dx): ${slope >= 0 ? "+" : ""}${slope.toFixed(3)} per x step\n` +
+      `- Goodness of fit (R²): ${r2.toFixed(3)}\n` +
+      `- Net change: ${netStr} across ${n} points\n` +
+      `- Bounds: min ${yMin} (at x = ${xMin}) to max ${yMax} (at x = ${xMax})`
+    )
   }
 
   // General summary
   const sign = intercept >= 0 ? "+" : "-"
-  return `### 📊 AI Analysis for **${data.label || "Graph"}**\n\n- **Data Points:** \`${n}\` coordinates\n- **Chart Type:** \`${(data.chart_type || "2D Line").toUpperCase()}\`\n- **Mean (Average):** \`${yMean.toFixed(2)}\`\n- **Range:** \`${yMin}\` (at X=${xMin}) to \`${yMax}\` (at X=${xMax})\n- **Linear Trend:** $y = ${slope.toFixed(3)}x ${sign} ${Math.abs(intercept).toFixed(3)}$ ($R^2 = ${r2.toFixed(3)}$)\n\nFeel free to ask me to predict future points, calculate specific ranges, or identify inflection points!`
+  return (
+    `Dataset summary — ${data.label || "Graph"}\n\n` +
+    `- Points: ${n}\n` +
+    `- Chart type: ${data.chart_type || "line"}\n` +
+    `- Mean y: ${yMean.toFixed(2)} (SD ${stdDev.toFixed(2)})\n` +
+    `- Range: ${yMin} (at x = ${xMin}) to ${yMax} (at x = ${xMax})\n` +
+    `- Linear fit: y = ${slope.toFixed(3)}x ${sign} ${Math.abs(intercept).toFixed(3)} (R² = ${r2.toFixed(3)})`
+  )
 }
 

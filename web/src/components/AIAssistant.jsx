@@ -1,19 +1,19 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { Send, Terminal, Trash2, Copy, Check, ChevronRight, StopCircle, RefreshCw } from 'lucide-react'
+import { Send, Trash2, Copy, Check, ChevronRight, Square, RefreshCw } from 'lucide-react'
 import { chatWithAI, clientSideAnalyzeGraph } from '../api'
 
-export default function AIAssistant({ graphData, onClose }) {
+export default function AIAssistant({ graphData }) {
   const [messages, setMessages] = useState([
     {
       role: 'assistant',
-      content: `### 🤖 AI Graph Analytics Engine\nReady to analyze coordinates, instantaneous derivatives, slopes ($m = dy/dx$), spatial vectors, or regression models for **${graphData?.label || 'Active Dataset'}**.\n\nType your question below or click one of the rapid command shortcuts.`,
+      content: `Active series: ${graphData?.label || 'Untitled dataset'}\n\nAsk about linear regression, local slope (dy/dx), extrema, mean and standard deviation, or forward extrapolation.`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [copiedIdx, setCopiedIdx] = useState(null)
-  const [errorStatus, setErrorStatus] = useState(null)
+  const [statusNote, setStatusNote] = useState(null)
   const scrollRef = useRef(null)
   const inputRef = useRef(null)
   const abortControllerRef = useRef(null)
@@ -38,7 +38,7 @@ export default function AIAssistant({ graphData, onClose }) {
     const text = (textToSend || input).trim()
     if (!text || loading) return
 
-    setErrorStatus(null)
+    setStatusNote(null)
     const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     const userMessage = { role: 'user', content: text, timestamp }
     const updatedMessages = [...messages, userMessage]
@@ -47,37 +47,41 @@ export default function AIAssistant({ graphData, onClose }) {
     if (!textToSend) setInput('')
     setLoading(true)
 
-    // Setup abort controller
-    abortControllerRef.current = new AbortController()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
 
     try {
-      const response = await chatWithAI(text, graphData)
+      const response = await chatWithAI(text, graphData, '', controller.signal)
+      if (controller.signal.aborted) return
       const replyContent = response?.reply || clientSideAnalyzeGraph(graphData, text)
       setMessages([
         ...updatedMessages,
         {
           role: 'assistant',
           content: replyContent,
-          engine: response?.engine || 'analytical_engine',
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ])
     } catch (err) {
-      // Immediate fallback to local math engine ensures chat is never broken
+      if (err?.name === 'AbortError' || controller.signal.aborted) {
+        setStatusNote('Request cancelled')
+        return
+      }
       const fallbackContent = clientSideAnalyzeGraph(graphData, text)
       setMessages([
         ...updatedMessages,
         {
           role: 'assistant',
-          content: fallbackContent || `Calculation error: ${err.message || 'Unable to compute graph analytics.'}`,
-          engine: 'client_math_engine',
+          content: fallbackContent || `Calculation error: ${err.message || 'Unable to evaluate query.'}`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ])
-      setErrorStatus('Handled via local mathematics fallback engine.')
+      setStatusNote('Evaluated with local math engine')
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null
+      }
       setLoading(false)
-      abortControllerRef.current = null
       setTimeout(() => inputRef.current?.focus(), 50)
     }
   }
@@ -85,100 +89,95 @@ export default function AIAssistant({ graphData, onClose }) {
   const handleCopy = (content, idx) => {
     navigator.clipboard.writeText(content)
     setCopiedIdx(idx)
-    setTimeout(() => setCopiedIdx(null), 2000)
+    setTimeout(() => setCopiedIdx(null), 1800)
   }
 
   const commands = [
-    { cmd: 'slope', label: 'Derivative & Slope (m)', prompt: 'Calculate the instantaneous slope (m) at each point and overall rate of change.' },
-    { cmd: 'trend', label: 'Trend & Regression', prompt: 'What is the overall trend, rate of change, and R² value for this graph?' },
-    { cmd: 'extrema', label: 'Min / Max Extrema', prompt: 'Identify the exact peak maximum and trough minimum coordinates.' },
-    { cmd: 'equation', label: 'Regression Formula', prompt: 'Calculate the mathematical regression model equation (y = mx + b).' },
-    { cmd: 'forecast', label: 'Project Extrapolations', prompt: 'Forecast the next 3 future data points based on current slope.' },
+    { cmd: 'slope', prompt: 'Calculate the slope at point 2' },
+    { cmd: 'trend', prompt: 'What is the overall trend and R² value?' },
+    { cmd: 'extrema', prompt: 'Find the peak maximum and minimum coordinates' },
+    { cmd: 'regression', prompt: 'Calculate the linear regression equation' },
+    { cmd: 'forecast', prompt: 'Extrapolate the next 3 points' },
+    { cmd: 'stats', prompt: 'Calculate average and standard deviation' },
   ]
 
   return (
-    <div className="flex flex-col h-full overflow-hidden text-[var(--text-pri)] bg-[#0d1117]">
+    <div className="flex flex-col h-full overflow-hidden text-[var(--text-pri)] bg-[var(--surface)]">
       {/* Header */}
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[var(--border)] bg-[#161b22]/85">
-        <div className="flex items-center gap-2">
-          <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" />
-          <span className="text-xs font-semibold tracking-wide uppercase text-[var(--text-sec)]">
-            AI Analytics & Math Engine
-          </span>
-          <span className="mono text-[10px] text-[var(--text-muted)] truncate max-w-[140px]">
-            [{graphData?.label || 'Dataset'}]
+      <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-deep)]">
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="text-sm font-medium text-[var(--text-pri)]">Math console</h2>
+          <span className="mono text-xs text-[var(--text-muted)] truncate">
+            {graphData?.label || 'Untitled series'}
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() =>
-              setMessages([
-                {
-                  role: 'assistant',
-                  content: `Context reset for **${graphData?.label || 'Active Graph'}**. Ask any question or command below.`,
-                  timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                },
-              ])
-            }
-            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-pri)] hover:bg-[#30363d]/60 transition-colors"
-            title="Clear history"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
+        <button
+          onClick={() =>
+            setMessages([
+              {
+                role: 'assistant',
+                content: `Cleared history for ${graphData?.label || 'active series'}. Enter a query or select a preset command.`,
+                timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              },
+            ])
+          }
+          className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-pri)] hover:bg-[var(--surface-raised)] transition-colors"
+          title="Clear history"
+          aria-label="Clear history"
+        >
+          <Trash2 className="w-4 h-4 stroke-[1.5]" />
+        </button>
       </div>
 
-      {/* Quick Command Bar */}
-      <div className="px-3 py-1.5 border-b border-[var(--border)] flex gap-1.5 overflow-x-auto bg-[#0d1117]/60">
+      {/* Quick command bar */}
+      <div className="px-4 py-2 border-b border-[var(--border)] flex gap-1.5 overflow-x-auto bg-[var(--bg-deep)]">
         {commands.map((c) => (
           <button
             key={c.cmd}
             onClick={() => sendMessage(c.prompt)}
             disabled={loading}
-            className="mono flex items-center gap-1 px-2 py-0.5 rounded text-[10px] bg-[#21262d] border border-[#30363d] text-[var(--text-sec)] hover:text-[var(--text-pri)] hover:border-[var(--accent)] transition-colors shrink-0 disabled:opacity-50"
+            className="mono h-7 px-2.5 rounded-md text-xs bg-[var(--surface)] border border-[var(--border)] text-[var(--text-sec)] hover:text-[var(--text-pri)] hover:border-[var(--border-strong)] transition-colors shrink-0 disabled:opacity-40"
             title={c.prompt}
           >
-            <span className="text-[var(--accent)] font-bold">$</span>
             {c.cmd}
           </button>
         ))}
       </div>
 
-      {/* Message Feed */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+      {/* Message feed */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {messages.map((m, idx) => (
           <div
             key={idx}
             className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
           >
-            <div className="flex items-center gap-1.5 mb-1 px-1">
-              <span className="mono text-[9px] uppercase tracking-wider text-[var(--text-muted)]">
-                {m.role === 'user' ? 'QUERY' : 'ENGINE'}
+            <div className="flex items-center gap-2 mb-1 px-1">
+              <span className="text-xs text-[var(--text-muted)]">
+                {m.role === 'user' ? 'You' : 'Engine'}
               </span>
-              {m.timestamp && (
-                <span className="mono text-[9px] text-[#484f58]">
-                  • {m.timestamp}
-                </span>
-              )}
+              {m.timestamp && <span className="mono text-[11px] text-[var(--text-muted)]">{m.timestamp}</span>}
             </div>
             <div
-              className={`relative group max-w-[92%] rounded-md p-3 text-xs leading-relaxed border transition-all ${
+              className={`relative group max-w-[90%] rounded-lg px-3.5 py-2.5 text-sm leading-relaxed border ${
                 m.role === 'user'
-                  ? 'bg-[#1f242c] border-[#388bfd]/50 text-[#f0f6fc]'
-                  : 'bg-[#161b22] border-[#30363d] text-[#c9d1d9]'
+                  ? 'bg-[var(--surface-raised)] border-[var(--border-strong)] text-[var(--text-pri)]'
+                  : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-sec)]'
               }`}
             >
-              <div className="whitespace-pre-wrap font-sans space-y-1.5">
-                {m.content}
-              </div>
+              <div className="whitespace-pre-wrap mono text-xs leading-relaxed">{m.content}</div>
 
               {m.role === 'assistant' && (
                 <button
                   onClick={() => handleCopy(m.content, idx)}
-                  className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded bg-[#21262d] border border-[#30363d] text-[var(--text-muted)] hover:text-[var(--text-pri)]"
-                  title="Copy result"
+                  className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity w-7 h-7 rounded-md flex items-center justify-center bg-[var(--surface-raised)] border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-pri)]"
+                  title="Copy response"
+                  aria-label="Copy response"
                 >
-                  {copiedIdx === idx ? <Check className="w-3 h-3 text-[var(--success)]" /> : <Copy className="w-3 h-3" />}
+                  {copiedIdx === idx ? (
+                    <Check className="w-3.5 h-3.5 stroke-[1.5] text-[var(--success)]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 stroke-[1.5]" />
+                  )}
                 </button>
               )}
             </div>
@@ -186,56 +185,55 @@ export default function AIAssistant({ graphData, onClose }) {
         ))}
 
         {loading && (
-          <div className="flex items-center justify-between px-3 py-2 rounded bg-[#161b22]/70 border border-[#30363d] text-xs text-[var(--text-muted)] mono">
+          <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)] text-xs text-[var(--text-muted)] mono">
             <div className="flex items-center gap-2">
-              <RefreshCw className="w-3 h-3 animate-spin text-[var(--accent)]" />
-              <span>Evaluating analytical derivatives & graph model...</span>
+              <RefreshCw className="w-3.5 h-3.5 stroke-[1.5] animate-spin text-[var(--accent)]" />
+              <span>Evaluating series</span>
             </div>
             <button
               onClick={handleCancel}
-              className="flex items-center gap-1 text-[11px] text-red-400 hover:text-red-300 transition-colors"
+              className="inline-flex items-center gap-1.5 text-xs text-[var(--danger)] hover:opacity-80 transition-opacity"
             >
-              <StopCircle className="w-3 h-3" />
-              Stop
+              <Square className="w-3 h-3 stroke-[1.5]" />
+              <span>Stop</span>
             </button>
           </div>
         )}
         <div ref={scrollRef} />
       </div>
 
-      {/* Error / Status Bar */}
-      {errorStatus && (
-        <div className="px-3 py-1 bg-[#1c1917] border-t border-[#44403c] text-[10px] text-amber-400 mono">
-          {errorStatus}
+      {statusNote && (
+        <div className="px-4 py-1.5 bg-[var(--bg-deep)] border-t border-[var(--border)] text-xs text-[var(--text-muted)] mono">
+          {statusNote}
         </div>
       )}
 
-      {/* Command Input Form */}
+      {/* Input */}
       <form
         onSubmit={(e) => {
           e.preventDefault()
           sendMessage()
         }}
-        className="p-2.5 border-t border-[var(--border)] bg-[#161b22]/90 flex gap-2"
+        className="p-3 border-t border-[var(--border)] bg-[var(--bg-deep)] flex gap-2"
       >
-        <div className="flex-1 flex items-center gap-1.5 bg-[#0d1117] border border-[#30363d] rounded px-2.5 py-1.5 focus-within:border-[var(--accent)] transition-colors">
-          <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+        <div className="flex-1 flex items-center gap-2 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 h-10 focus-within:border-[var(--border-strong)] transition-colors">
+          <ChevronRight className="w-4 h-4 stroke-[1.5] text-[var(--text-muted)] shrink-0" />
           <input
             ref={inputRef}
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask about trend, equation, or slope at point (e.g. 'slope at node 2')..."
+            placeholder="Query slope, regression, or extrema"
             className="mono flex-1 bg-transparent text-xs text-[var(--text-pri)] placeholder-[var(--text-muted)] outline-none"
           />
         </div>
         <button
           type="submit"
           disabled={!input.trim() || loading}
-          className="mono px-3.5 py-1.5 bg-[#238636] hover:bg-[#2ea043] disabled:opacity-40 disabled:cursor-not-allowed text-white rounded text-xs font-semibold flex items-center gap-1.5 transition-colors"
+          className="btn-primary h-10 px-4 text-xs inline-flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          <Send className="w-3 h-3" />
-          <span>EXEC</span>
+          <Send className="w-3.5 h-3.5 stroke-[1.5]" />
+          <span>Run</span>
         </button>
       </form>
     </div>

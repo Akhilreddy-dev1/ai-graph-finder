@@ -384,43 +384,42 @@ def analyze_graph_locally(graph_data: dict, question: str) -> str:
     q = question.lower()
 
     if any(w in q for w in ["trend", "slope", "rate", "direction", "grow", "decline"]):
-        direction = "strong upward growth" if slope > 0.05 else ("downward decline" if slope < -0.05 else "stable / plateau")
+        direction = "upward trend" if slope > 0.05 else ("downward trend" if slope < -0.05 else "flat / oscillating plateau")
         net = y[-1] - y[0]
         return (
-            f"### Trend Analysis for **{label}**\n\n"
-            f"- **Trajectory:** The dataset shows a **{direction}**.\n"
-            f"- **Rate of Change (Slope):** `{slope:+.3f}` Y units per X step.\n"
-            f"- **Correlation Strength ($R^2$):** `{max(0.0, r2):.3f}`\n"
-            f"- **Net Trajectory:** `{net:+.2f}` units change from start (`{y[0]}`) to finish (`{y[-1]}`).\n"
-            f"- **Data Bounds:** Min `{y_min}` at X={x_min_at}, Max `{y_max}` at X={x_max_at}."
+            f"Trend analysis — {label}\n\n"
+            f"- Trajectory: {direction}\n"
+            f"- Linear slope (dy/dx): {slope:+.3f} per x step\n"
+            f"- Goodness of fit (R²): {max(0.0, r2):.3f}\n"
+            f"- Net change: {net:+.2f} (from {y[0]} to {y[-1]})\n"
+            f"- Bounds: min {y_min} at x = {x_min_at}, max {y_max} at x = {x_max_at}"
         )
 
     if any(w in q for w in ["peak", "max", "highest", "top", "greatest"]):
         return (
-            f"### Peak Point in **{label}**\n\n"
-            f"- **Maximum Y Value:** `{y_max}`\n"
-            f"- **Occurs at:** X = `{x_max_at}`\n"
-            f"- **Deviation:** `{y_max - y_mean:+.2f}` above the dataset mean of `{y_mean:.2f}`."
+            f"Peak value — {label}\n\n"
+            f"- Maximum y: {y_max}\n"
+            f"- Position: x = {x_max_at}\n"
+            f"- Delta from mean: {y_max - y_mean:+.2f} (mean {y_mean:.2f})"
         )
 
     if any(w in q for w in ["min", "lowest", "trough", "valley", "bottom"]):
         return (
-            f"### Minimum Point in **{label}**\n\n"
-            f"- **Minimum Y Value:** `{y_min}`\n"
-            f"- **Occurs at:** X = `{x_min_at}`\n"
-            f"- **Deviation:** `{y_min - y_mean:+.2f}` below the dataset mean of `{y_mean:.2f}`."
+            f"Minimum value — {label}\n\n"
+            f"- Minimum y: {y_min}\n"
+            f"- Position: x = {x_min_at}\n"
+            f"- Delta from mean: {y_min - y_mean:+.2f} (mean {y_mean:.2f})"
         )
 
     if any(w in q for w in ["formula", "equation", "fit", "function", "model", "math"]):
         sign = "+" if intercept >= 0 else "-"
         return (
-            f"### Mathematical Regression Model for **{label}**\n\n"
-            f"Best linear fit calculated from the {n} coordinate points:\n\n"
-            f"$$y = {slope:.3f}x {sign} {abs(intercept):.3f}$$\n\n"
-            f"- **Linear Slope ($m$):** `{slope:.4f}`\n"
-            f"- **Y-Intercept ($c$):** `{intercept:.4f}`\n"
-            f"- **Coefficient of Determination ($R^2$):** `{max(0.0, r2):.4f}`\n"
-            f"\n*Use the Export tab to download a full Python Plotly script to replicate this curve.*"
+            f"Linear regression — {label}\n\n"
+            f"y = {slope:.3f}x {sign} {abs(intercept):.3f}\n\n"
+            f"- Slope (m): {slope:.4f}\n"
+            f"- Y-intercept (b): {intercept:.4f}\n"
+            f"- Goodness of fit (R²): {max(0.0, r2):.4f}\n"
+            f"- Sample size: {n} points"
         )
 
     if any(w in q for w in ["predict", "future", "forecast", "next", "extrapolate"]):
@@ -432,28 +431,23 @@ def analyze_graph_locally(graph_data: dict, question: str) -> str:
         p2_y = round(slope * p2_x + intercept, 2)
         p3_y = round(slope * p3_x + intercept, 2)
         return (
-            f"### Forecast Extrapolations for **{label}**\n\n"
-            f"Projecting subsequent data points along current slope `{slope:+.3f}`:\n\n"
-            f"1. **Step 1:** $X = {p1_x} \\implies Y \\approx {p1_y}$\n"
-            f"2. **Step 2:** $X = {p2_x} \\implies Y \\approx {p2_y}$\n"
-            f"3. **Step 3:** $X = {p3_x} \\implies Y \\approx {p3_y}$\n\n"
-            f"> *Forecast assumes current linear rate of change persists.*"
+            f"Linear extrapolation — {label}\n\n"
+            f"Projected along slope {slope:+.3f}:\n"
+            f"1. x = {p1_x} → y ≈ {p1_y}\n"
+            f"2. x = {p2_x} → y ≈ {p2_y}\n"
+            f"3. x = {p3_x} → y ≈ {p3_y}\n\n"
+            f"Assumes the current linear rate of change persists."
         )
 
     # General overview
     sign = "+" if intercept >= 0 else "-"
     return (
-        f"### AI Graph Insights: **{label}**\n\n"
-        f"Here is a breakdown of your current graph:\n\n"
-        f"- **Points Extracted:** `{n}` coordinate pairs\n"
-        f"- **Chart Classification:** `{chart_type.upper()}`\n"
-        f"- **Average Value (Mean):** `{y_mean:.2f}`\n"
-        f"- **Extrema:** Min `{y_min}` (at X={x_min_at}) | Max `{y_max}` (at X={x_max_at})\n"
-        f"- **Linear Model:** $y = {slope:.3f}x {sign} {abs(intercept):.3f}$ ($R^2 = {max(0.0, r2):.3f}$)\n\n"
-        f"**Suggested Questions:**\n"
-        f"- *\"What is the overall trend?\"*\n"
-        f"- *\"Predict the next 3 points\"*\n"
-        f"- *\"Find the peak and valley values\"*"
+        f"Dataset summary — {label}\n\n"
+        f"- Points: {n}\n"
+        f"- Chart type: {chart_type}\n"
+        f"- Mean y: {y_mean:.2f}\n"
+        f"- Range: {y_min} (at x = {x_min_at}) to {y_max} (at x = {x_max_at})\n"
+        f"- Linear fit: y = {slope:.3f}x {sign} {abs(intercept):.3f} (R² = {max(0.0, r2):.3f})"
     )
 
 
@@ -461,17 +455,20 @@ def extract_graph_from_image_locally(image_bytes: bytes, filename: str = "") -> 
     try:
         img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
         width, height = img.size
+        if width < 2 or height < 2:
+            raise ValueError("Image dimensions are too small")
 
         num_samples = 10
-        step_x = width // (num_samples + 1)
+        step_x = max(1, width // (num_samples + 1))
+        step_y = max(1, height // 50)
         y_vals = []
 
         for i in range(1, num_samples + 1):
-            x_col = i * step_x
-            col_pixels = [img.getpixel((x_col, y)) for y in range(0, height, max(1, height // 50))]
+            x_col = min(width - 1, i * step_x)
+            col_pixels = [img.getpixel((x_col, y)) for y in range(0, height, step_y)]
             luminances = [0.299 * r + 0.587 * g + 0.114 * b for (r, g, b) in col_pixels]
             min_idx = luminances.index(min(luminances))
-            norm_y = round((1.0 - (min_idx / len(luminances))) * 100.0, 1)
+            norm_y = round((1.0 - (min_idx / max(1, len(luminances) - 1))) * 100.0, 1)
             y_vals.append(norm_y)
 
         x_vals = list(range(1, num_samples + 1))
@@ -533,6 +530,10 @@ async def analyze_image(
     key = api_key or GROQ_API_KEY
     client = Groq(api_key=key) if key else None
     image_bytes = await file.read()
+    if len(image_bytes) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds 12 MB limit.")
+
+    mime = file.content_type if (file.content_type or "").startswith("image/") else "image/jpeg"
 
     if client:
         try:
@@ -553,14 +554,14 @@ async def analyze_image(
                         "role": "user",
                         "content": [
                             {"type": "text", "text": prompt},
-                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
                         ],
                     }
                 ],
                 temperature=0.1,
             )
             raw = (completion.choices[0].message.content or "").strip()
-            data = extract_json(raw)
+            data = normalize_chart_result(extract_json(raw))
             data["extracted_via"] = "groq_vision"
             return data
         except Exception:
@@ -657,8 +658,8 @@ async def calculate_slope_endpoint(request: Request):
         x_vals = graph_data.get("x", [])
         y_vals = graph_data.get("y", [])
         z_vals = graph_data.get("z")
-        point_index = payload.get("point_index") or payload.get("index")
-        x_target = payload.get("x_target") or payload.get("x")
+        point_index = payload["point_index"] if payload.get("point_index") is not None else payload.get("index")
+        x_target = payload["x_target"] if payload.get("x_target") is not None else payload.get("x")
 
         result = calculate_slope_and_camera(
             x_vals=x_vals,
@@ -726,10 +727,9 @@ async def chat(request: Request):
         reply = analyze_graph_locally(parsed_context, question)
     else:
         reply = (
-            f"### Math & Data Assistant\n\n"
-            f"You asked: *\"{question}\"*\n\n"
-            f"Load or capture a graph in the **Graph Studio** tab to unlock complete mathematical and trend insights! "
-            f"I can calculate slopes, find peak/trough points, extrapolate future data, or formulate regression equations."
+            f"No dataset loaded\n\n"
+            f"Query: \"{question}\"\n\n"
+            f"Select a preset or digitize a chart image to inspect slopes, extrema, regression equations, and extrapolations."
         )
     return {"reply": reply, "engine": "built_in_math_ai"}
 

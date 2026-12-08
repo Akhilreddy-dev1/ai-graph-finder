@@ -1,15 +1,15 @@
-
 import React, { useEffect, useState } from 'react'
 import {
   PanelLeftClose,
   PanelLeft,
   Box,
-  BarChart3,
+  LineChart,
   Camera,
   Terminal,
   Table2,
   X,
-  Sparkles,
+  BrainCircuit,
+  Briefcase,
 } from 'lucide-react'
 import Chart2D from './components/Chart2D'
 import Chart3D from './components/Chart3D'
@@ -19,17 +19,21 @@ import ScannerStudio from './components/ScannerStudio'
 import AIAssistant from './components/AIAssistant'
 import DataGrid from './components/DataGrid'
 import LandingPage3D from './components/LandingPage3D'
-import { healthCheck, CLIENT_PRESETS_2D, CLIENT_PRESETS_3D } from './api'
+import { MachineLearningSection, BusinessAnalyticsSection } from './components/DomainSections'
+import { healthCheck } from './api'
+import { generate3DSurface } from './utils/dataParser'
+
+const INITIAL_GRAPH = generate3DSurface('sin(sqrt(x^2 + y^2)) * 3', 6, 30)
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('studio_3d')
+  const [sidebarMode, setSidebarMode] = useState('mechanics')
   const [chartType, setChartType] = useState('line')
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [selectedNode, setSelectedNode] = useState(null)
   const [showTableModal, setShowTableModal] = useState(false)
   const [backendOk, setBackendOk] = useState(null)
   const [cameraCoords, setCameraCoords] = useState(null)
-  const [currentCameraCoords, setCurrentCameraCoords] = useState(null)
 
   const [physicsOpts, setPhysicsOpts] = useState({
     autoRotate: true,
@@ -38,59 +42,64 @@ export default function App() {
     showGrid: true,
   })
 
-  // Landing page: always show on fresh session; re-openable via navbar / sidebar button
-  const [showLanding, setShowLanding] = useState(() => {
-    try {
-      return !sessionStorage.getItem('agf_entered')
-    } catch {
-      return true
-    }
-  })
+  const [showLanding, setShowLanding] = useState(true)
 
-  const handleEnterApp = () => {
-    try { sessionStorage.setItem('agf_entered', '1') } catch {}
+  const handleEnterApp = (targetTab, targetSidebarMode) => {
+    if (typeof targetTab === 'string') {
+      setActiveTab(targetTab)
+    }
+    if (typeof targetSidebarMode === 'string') {
+      setSidebarMode(targetSidebarMode)
+    }
     setShowLanding(false)
   }
 
-  const [graphData, setGraphData] = useState(() => {
-    try {
-      const stored = localStorage.getItem('agf_active_graph')
-      return stored ? JSON.parse(stored) : CLIENT_PRESETS_3D.helix_3d
-    } catch {
-      return CLIENT_PRESETS_3D.helix_3d
-    }
-  })
+  const [graphData, setGraphData] = useState(INITIAL_GRAPH)
 
   useEffect(() => {
-    if (graphData) {
-      try { localStorage.setItem('agf_active_graph', JSON.stringify(graphData)) } catch {}
+    if (selectedNode !== null && (!graphData?.x || selectedNode >= graphData.x.length)) {
+      setSelectedNode(null)
     }
-  }, [graphData])
+  }, [graphData, selectedNode])
 
   useEffect(() => {
     let mounted = true
     healthCheck()
-      .then(res => { if (mounted) setBackendOk(res?.status === 'ok') })
-      .catch(() => { if (mounted) setBackendOk(false) })
-    return () => { mounted = false }
+      .then((res) => {
+        if (mounted) setBackendOk(res?.status === 'ok')
+      })
+      .catch(() => {
+        if (mounted) setBackendOk(false)
+      })
+    return () => {
+      mounted = false
+    }
   }, [])
 
-  const handleTabSwitch = (tab) => {
-    if (tab === 'studio_3d' && graphData.chart_type !== '3d') setGraphData(CLIENT_PRESETS_3D.helix_3d)
-    else if (tab === 'studio_2d' && graphData.chart_type === '3d') setGraphData(CLIENT_PRESETS_2D.growth)
-    setActiveTab(tab)
+  const handlePlotData = (newData, targetTab) => {
+    setGraphData(newData)
+    setSelectedNode(null)
+    if (newData.chart_type === 'bar' || newData.chart_type === 'scatter' || newData.chart_type === 'line') {
+      setChartType(newData.chart_type)
+    }
+    if (targetTab) {
+      setActiveTab(targetTab)
+    }
   }
 
   const handleScannerExtracted = (scannedData) => {
-    setGraphData(scannedData)
+    setGraphData({ ...scannedData, mode: 'series' })
     setSelectedNode(null)
+    if (scannedData.chart_type === 'bar' || scannedData.chart_type === 'scatter' || scannedData.chart_type === 'line') {
+      setChartType(scannedData.chart_type)
+    }
   }
 
   const handleNavigateFromScanner = (targetMode) => {
     if (targetMode === '3d') {
       if (!graphData.z || graphData.chart_type !== '3d') {
         const synZ = graphData.y.map((v, i) => Number((v * 0.4 + i * 2.5).toFixed(1)))
-        setGraphData({ ...graphData, z: synZ, chart_type: '3d' })
+        setGraphData({ ...graphData, z: synZ, chart_type: '3d', mode: 'series' })
       }
       setActiveTab('studio_3d')
     } else {
@@ -99,182 +108,247 @@ export default function App() {
   }
 
   const nPoints = graphData?.x?.length || 0
-  const yVals   = graphData?.y || []
-  const yMax    = yVals.length ? Math.max(...yVals).toFixed(2) : '0'
-  const yMean   = yVals.length ? (yVals.reduce((a, b) => a + b, 0) / yVals.length).toFixed(2) : '0'
+  const yVals = graphData?.y || []
+  const yMax = yVals.length ? Math.max(...yVals).toFixed(2) : '0.00'
+  const yMean = yVals.length ? (yVals.reduce((a, b) => a + b, 0) / yVals.length).toFixed(2) : '0.00'
+
+  const coreNav = [
+    { id: 'studio_3d', icon: Box, label: '3D map' },
+    { id: 'studio_2d', icon: LineChart, label: '2D graph' },
+    { id: 'scanner', icon: Camera, label: 'Digitizer' },
+    { id: 'chat', icon: Terminal, label: 'Console' },
+  ]
+
+  const domainNav = [
+    { id: 'ml', icon: BrainCircuit, label: 'ML' },
+    { id: 'business', icon: Briefcase, label: 'Business' },
+  ]
 
   return (
     <>
       {showLanding && <LandingPage3D onEnter={handleEnterApp} />}
 
-      <div className="relative w-screen h-screen overflow-hidden bg-[#0d1117] text-[#e6edf3] select-none font-sans">
-        {/* ── Slim Top Bar ── */}
-        <header className="fixed top-0 inset-x-0 h-10 bg-[#0d1117]/85 backdrop-blur-md border-b border-[#30363d] px-3 flex items-center justify-between z-40">
-          <div className="flex items-center gap-2.5">
+      <div className="w-screen h-screen flex flex-col overflow-hidden bg-[var(--bg)] text-[var(--text-pri)]">
+        {/* Top bar */}
+        <header className="h-14 shrink-0 bg-[var(--bg-deep)] border-b border-[var(--border)] px-4 flex items-center justify-between gap-3 z-40">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="p-1 rounded text-[#8b949e] hover:text-[#e6edf3] hover:bg-[#21262d] transition-colors"
-              title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-pri)] hover:bg-[var(--surface-raised)] transition-colors"
+              title={sidebarOpen ? 'Hide input panel' : 'Show input panel'}
+              aria-label={sidebarOpen ? 'Hide input panel' : 'Show input panel'}
             >
-              {sidebarOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeft className="w-4 h-4" />}
+              {sidebarOpen ? (
+                <PanelLeftClose className="w-4 h-4 stroke-[1.5]" />
+              ) : (
+                <PanelLeft className="w-4 h-4 stroke-[1.5]" />
+              )}
             </button>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-[#f0f6fc] tracking-tight">AI Graph Finder</span>
-              <span className="mono text-[10px] text-[#8b949e] px-1.5 rounded bg-[#161b22] border border-[#30363d]">2.0 PRO</span>
-            </div>
-            <div className="hidden sm:flex items-center gap-1.5 ml-2 pl-2 border-l border-[#30363d]">
-              <span className="mono text-[11px] text-[#8b949e]">dataset:</span>
-              <span className="mono text-[11px] text-[var(--accent)] font-medium">{graphData?.label || 'Active Graph'}</span>
-            </div>
-          </div>
 
-          {/* Centre nav */}
-          <div className="flex items-center gap-1 bg-[#161b22] p-0.5 rounded border border-[#30363d]">
             <button
               onClick={() => setShowLanding(true)}
-              className="flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-medium text-[#79c0ff] hover:text-white hover:bg-[#21262d] transition-colors"
-              title="Show Landing Page"
+              className="flex items-center gap-2 text-base font-medium tracking-tight text-[var(--text-pri)] hover:opacity-85 transition-opacity shrink-0"
             >
-              <Sparkles className="w-3 h-3 text-[#38bdf8]" />
-              <span>Landing</span>
+              <span className="w-2 h-2 rounded-sm bg-[var(--accent)]" />
+              <span>AI Graph Finder</span>
             </button>
-            {[
-              { id: 'studio_3d', icon: <Box className="w-3 h-3 text-[#58a6ff]" />, label: '3D' },
-              { id: 'studio_2d', icon: <BarChart3 className="w-3 h-3 text-[#3fb950]" />, label: '2D' },
-              { id: 'scanner',   icon: <Camera className="w-3 h-3" />,   label: '' },
-              { id: 'chat',      icon: <Terminal className="w-3 h-3" />, label: '' },
-            ].map(t => (
-              <button
-                key={t.id}
-                onClick={() => t.id === 'scanner' || t.id === 'chat' ? setActiveTab(t.id) : handleTabSwitch(t.id)}
-                className={`flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-medium transition-colors ${
-                  activeTab === t.id
-                    ? 'bg-[#21262d] text-[#f0f6fc] border border-[#388bfd]/40'
-                    : 'text-[#8b949e] hover:text-[#e6edf3]'
-                }`}
-                title={t.id}
-              >
-                {t.icon}
-                {t.label && <span>{t.label}</span>}
-              </button>
-            ))}
+
+            <div className="hidden xl:flex items-center gap-2 pl-3 border-l border-[var(--border)] min-w-0">
+              <span className="mono text-xs text-[var(--text-sec)] truncate max-w-[200px]">
+                {graphData?.label || 'Active graph'}
+              </span>
+            </div>
           </div>
 
-          {/* Right status */}
-          <div className="flex items-center gap-2">
+          {/* Core views + separate ML & Business sections */}
+          <nav aria-label="Workspace views" className="flex items-center gap-2">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+              {coreNav.map((item) => {
+                const Icon = item.icon
+                const active = activeTab === item.id
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => setActiveTab(item.id)}
+                    className={`h-8 px-2.5 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? 'bg-[var(--surface-raised)] text-[var(--text-pri)]'
+                        : 'text-[var(--text-sec)] hover:text-[var(--text-pri)]'
+                    }`}
+                    style={active ? { boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)' } : undefined}
+                  >
+                    <Icon className="w-4 h-4 stroke-[1.5] text-[var(--text-muted)]" />
+                    <span className="hidden md:inline">{item.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="h-5 w-px bg-[var(--border)] hidden sm:block" />
+
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+              {domainNav.map((item) => {
+                const Icon = item.icon
+                const active = activeTab === item.id
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => setActiveTab(item.id)}
+                    className={`h-8 px-2.5 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? 'bg-[var(--surface-raised)] text-[var(--text-pri)]'
+                        : 'text-[var(--text-sec)] hover:text-[var(--text-pri)]'
+                    }`}
+                    style={active ? { boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)' } : undefined}
+                  >
+                    <Icon className="w-4 h-4 stroke-[1.5] text-[var(--text-muted)]" />
+                    <span className="hidden sm:inline">{item.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </nav>
+
+          {/* Right controls */}
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="hidden 2xl:flex items-center gap-4 mono text-xs text-[var(--text-sec)] pr-3 border-r border-[var(--border)]">
+              <span>
+                <span className="text-[var(--text-muted)] mr-1">n</span>
+                {nPoints}
+              </span>
+              <span>
+                <span className="text-[var(--text-muted)] mr-1">max</span>
+                {yMax}
+              </span>
+              <span>
+                <span className="text-[var(--text-muted)] mr-1">mean</span>
+                {yMean}
+              </span>
+            </div>
+
             <button
               onClick={() => setShowTableModal(true)}
-              className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#161b22] hover:bg-[#21262d] border border-[#30363d] text-[11px] text-[#8b949e] hover:text-[#e6edf3] transition-colors"
+              className="btn-secondary h-8 px-3 inline-flex items-center gap-2 text-xs"
             >
-              <Table2 className="w-3 h-3" />
-              <span className="hidden md:inline">Table</span>
+              <Table2 className="w-4 h-4 stroke-[1.5] text-[var(--text-muted)]" />
+              <span className="hidden lg:inline">Table</span>
             </button>
-            <div className="hidden lg:flex items-center gap-2 mono text-[11px] text-[#8b949e] border-l border-[#30363d] pl-2">
-              <span>n={nPoints}</span>
-              <span>max={yMax}</span>
-              <span>mean={yMean}</span>
-            </div>
-            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#161b22] border border-[#30363d] mono text-[10px] text-[#8b949e]">
-              <span className={`w-1.5 h-1.5 rounded-full ${backendOk ? 'bg-[var(--success)]' : backendOk === false ? 'bg-[var(--warn)]' : 'bg-[#484f58]'}`} />
-              <span className="hidden sm:inline">{backendOk ? 'api' : backendOk === false ? 'local' : 'sync'}</span>
-            </div>
           </div>
         </header>
 
-        {/* ── Full-screen canvas layer ── */}
-        <div className="absolute inset-0 pt-10 w-full h-full z-0 overflow-hidden bg-[#0d1117]">
-          {activeTab === 'studio_3d' && (
-            <Chart3D
-              data={graphData}
+        {/* Main workspace row */}
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          {sidebarOpen && (
+            <ControlsSidebar
+              graphData={graphData}
+              onPlotData={handlePlotData}
+              sidebarMode={sidebarMode}
+              setSidebarMode={setSidebarMode}
+              activeTab={activeTab}
+              chartType={chartType}
+              setChartType={setChartType}
               physicsOpts={physicsOpts}
-              selectedIndex={selectedNode}
-              onNodeClick={(idx) => setSelectedNode(idx)}
-              cameraCoords={cameraCoords}
-              onCameraChange={setCurrentCameraCoords}
+              setPhysicsOpts={setPhysicsOpts}
+              onMoveCamera={setCameraCoords}
             />
           )}
 
-          {activeTab === 'studio_2d' && (
-            <div className="w-full h-full p-4 flex items-center justify-center">
-              <div className="w-full h-full max-w-6xl max-h-[85vh]">
-                <Chart2D
-                  data={graphData}
-                  chartType={chartType}
-                  selectedIndex={selectedNode}
-                  onNodeClick={(idx) => setSelectedNode(idx)}
+          <main className="flex-1 min-w-0 h-full relative overflow-hidden bg-[var(--bg)]">
+            {activeTab === 'studio_3d' && (
+              <Chart3D
+                data={graphData}
+                physicsOpts={physicsOpts}
+                selectedIndex={selectedNode}
+                onNodeClick={(idx) => setSelectedNode(idx)}
+                cameraCoords={cameraCoords}
+              />
+            )}
+
+            {activeTab === 'studio_2d' && (
+              <div className="w-full h-full p-6 flex items-center justify-center">
+                <div className="w-full h-full max-w-6xl">
+                  <Chart2D
+                    data={graphData}
+                    chartType={chartType}
+                    physicsOpts={physicsOpts}
+                    selectedIndex={selectedNode}
+                    onNodeClick={(idx) => setSelectedNode(idx)}
+                  />
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'scanner' && (
+              <div className="w-full h-full overflow-y-auto p-6">
+                <ScannerStudio
+                  onDataExtracted={handleScannerExtracted}
+                  onNavigateToStudio={handleNavigateFromScanner}
                 />
               </div>
-            </div>
-          )}
+            )}
 
-          {activeTab === 'scanner' && (
-            <div className="w-full h-full overflow-y-auto pt-6 px-4 pb-12 z-10 relative">
-              <ScannerStudio
-                onDataExtracted={handleScannerExtracted}
-                onNavigateToStudio={handleNavigateFromScanner}
-              />
-            </div>
-          )}
-
-          {activeTab === 'chat' && (
-            <div className="w-full h-full max-w-3xl mx-auto pt-6 px-4 pb-12 z-10 relative">
-              <div className="h-[80vh] glass-panel rounded-lg shadow-2xl border border-[#30363d] overflow-hidden">
-                <AIAssistant graphData={graphData} />
+            {activeTab === 'chat' && (
+              <div className="w-full h-full p-6 flex justify-center">
+                <div className="w-full max-w-3xl h-full surface-card overflow-hidden">
+                  <AIAssistant graphData={graphData} />
+                </div>
               </div>
-            </div>
+            )}
+
+            {activeTab === 'ml' && (
+              <div className="w-full h-full overflow-y-auto p-8">
+                <MachineLearningSection onLoadGraph={handlePlotData} />
+              </div>
+            )}
+
+            {activeTab === 'business' && (
+              <div className="w-full h-full overflow-y-auto p-8">
+                <BusinessAnalyticsSection onLoadGraph={handlePlotData} />
+              </div>
+            )}
+          </main>
+
+          {selectedNode !== null && (
+            <NodeDetailsPanel
+              node={selectedNode}
+              graphData={graphData}
+              onUpdateData={setGraphData}
+              onSelectNode={setSelectedNode}
+              onClose={() => setSelectedNode(null)}
+              onMoveCamera={setCameraCoords}
+            />
           )}
         </div>
 
-        {/* Sidebar */}
-        {sidebarOpen && (
-          <ControlsSidebar
-            graphData={graphData}
-            setGraphData={(d) => { setGraphData(d); setSelectedNode(null) }}
-            activeTab={activeTab}
-            setActiveTab={handleTabSwitch}
-            chartType={chartType}
-            setChartType={setChartType}
-            physicsOpts={physicsOpts}
-            setPhysicsOpts={setPhysicsOpts}
-            backendOk={backendOk}
-            onOpenLanding={() => setShowLanding(true)}
-            onMoveCamera={setCameraCoords}
-            currentCameraCoords={currentCameraCoords}
-          />
-        )}
-
-        {/* Node Details Panel */}
-        {selectedNode !== null && (
-          <NodeDetailsPanel
-            node={selectedNode}
-            graphData={graphData}
-            onUpdateData={setGraphData}
-            onClose={(nextIdx) => {
-              if (typeof nextIdx === 'number') setSelectedNode(nextIdx)
-              else setSelectedNode(null)
-            }}
-            onMoveCamera={setCameraCoords}
-          />
-        )}
-
-        {/* Table Modal */}
+        {/* Coordinate table modal */}
         {showTableModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-            <div className="relative w-full max-w-2xl max-h-[85vh] overflow-y-auto glass-panel rounded-xl shadow-2xl border border-[#30363d]">
-              <div className="flex items-center justify-between px-4 py-3 border-b border-[#30363d]">
-                <span className="mono text-xs font-semibold text-[#f0f6fc]">DATA_TABLE: {graphData?.label || 'Graph'}</span>
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowTableModal(false)
+            }}
+          >
+            <div className="w-full max-w-2xl max-h-[85vh] flex flex-col surface-card overflow-hidden">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border)]">
+                <div>
+                  <h2 className="text-sm font-medium text-[var(--text-pri)]">
+                    {graphData?.label || 'Coordinate table'}
+                  </h2>
+                  <p className="mono text-xs text-[var(--text-muted)] mt-0.5">{nPoints} points</p>
+                </div>
                 <button
                   onClick={() => setShowTableModal(false)}
-                  className="p-1 rounded hover:bg-[#21262d] text-[#8b949e] hover:text-[#f0f6fc] transition-colors"
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-pri)] hover:bg-[var(--surface-raised)] transition-colors"
+                  aria-label="Close coordinate table"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4 stroke-[1.5]" />
                 </button>
               </div>
-              <div className="p-4">
+              <div className="p-5 overflow-y-auto">
                 <DataGrid
                   data={graphData}
                   onUpdateData={setGraphData}
-                  onResetData={() => setGraphData(CLIENT_PRESETS_3D.helix_3d)}
+                  onResetData={() => setGraphData(INITIAL_GRAPH)}
                 />
               </div>
             </div>

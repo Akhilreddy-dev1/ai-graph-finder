@@ -1,19 +1,9 @@
-
-import React, { useRef, useState, useEffect } from 'react'
-import {
-  Camera,
-  Upload,
-  CheckCircle2,
-  AlertCircle,
-  Copy,
-  Layers,
-  ArrowRight,
-  RefreshCw,
-} from 'lucide-react'
+import React, { useRef, useState, useEffect, useCallback } from 'react'
+import { Camera, Upload, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react'
 import { analyzeImage } from '../api'
 
 export default function ScannerStudio({ onDataExtracted, onNavigateToStudio }) {
-  const [activeSource, setActiveSource] = useState('camera')
+  const [activeSource, setActiveSource] = useState('upload')
   const [loading, setLoading] = useState(false)
   const [statusMsg, setStatusMsg] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
@@ -26,32 +16,15 @@ export default function ScannerStudio({ onDataExtracted, onNavigateToStudio }) {
   const streamRef = useRef(null)
   const fileInputRef = useRef(null)
 
-  useEffect(() => {
-    const handlePaste = (e) => {
-      const items = e.clipboardData?.items
-      if (!items) return
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type.indexOf('image') !== -1) {
-          const blob = items[i].getAsFile()
-          processFile(blob)
-          break
-        }
-      }
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
     }
-    window.addEventListener('paste', handlePaste)
-    return () => window.removeEventListener('paste', handlePaste)
+    setCameraActive(false)
   }, [])
 
-  useEffect(() => {
-    if (activeSource === 'camera') {
-      startCamera()
-    } else {
-      stopCamera()
-    }
-    return () => stopCamera()
-  }, [activeSource])
-
-  const startCamera = async () => {
+  const startCamera = useCallback(async () => {
     setErrorMsg('')
     try {
       stopCamera()
@@ -74,39 +47,60 @@ export default function ScannerStudio({ onDataExtracted, onNavigateToStudio }) {
       setCameraActive(true)
     } catch {
       setCameraActive(false)
-      setErrorMsg('Camera access unavailable. Check browser permissions or upload an image file.')
+      setErrorMsg('Camera access is unavailable. Check browser permissions or upload an image file.')
     }
-  }
+  }, [stopCamera])
 
-  const stopCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop())
-      streamRef.current = null
-    }
-    setCameraActive(false)
-  }
+  const processFile = useCallback(
+    async (file) => {
+      if (!file) return
+      setLoading(true)
+      setErrorMsg('')
+      setStatusMsg('Extracting coordinate series from image')
 
-  const processFile = async (file) => {
-    if (!file) return
-    setLoading(true)
-    setErrorMsg('')
-    setStatusMsg('Extracting numerical series from image...')
-
-    try {
-      const result = await analyzeImage(file)
-      if (result && result.x && result.y && result.x.length > 0) {
-        setStatusMsg('Graph coordinates digitized.')
-        setLastScanned(result)
-        onDataExtracted(result)
+      try {
+        const result = await analyzeImage(file)
+        if (result && Array.isArray(result.x) && Array.isArray(result.y) && result.x.length > 0) {
+          setStatusMsg('Coordinates digitized')
+          setLastScanned(result)
+          onDataExtracted(result)
+        } else {
+          throw new Error('Could not identify coordinate markers in this image.')
+        }
+      } catch (err) {
+        setErrorMsg(err.message || 'Image processing failed. Try a higher-contrast chart image.')
+      } finally {
         setLoading(false)
-      } else {
-        throw new Error('Could not identify coordinate markers from this image.')
       }
-    } catch (err) {
-      setErrorMsg(err.message || 'Image processing failed. Provide a high-contrast chart image.')
-      setLoading(false)
+    },
+    [onDataExtracted]
+  )
+
+  useEffect(() => {
+    const handlePaste = (e) => {
+      const items = e.clipboardData?.items
+      if (!items) return
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf('image') !== -1) {
+          const blob = items[i].getAsFile()
+          if (blob) processFile(blob)
+          break
+        }
+      }
     }
-  }
+    window.addEventListener('paste', handlePaste)
+    return () => window.removeEventListener('paste', handlePaste)
+  }, [processFile])
+
+  useEffect(() => {
+    if (activeSource === 'camera') {
+      startCamera()
+    } else {
+      stopCamera()
+      setErrorMsg('')
+    }
+    return () => stopCamera()
+  }, [activeSource, startCamera, stopCamera])
 
   const handleCapturePhoto = () => {
     if (!videoRef.current || !canvasRef.current) return
@@ -117,63 +111,61 @@ export default function ScannerStudio({ onDataExtracted, onNavigateToStudio }) {
     const ctx = canvas.getContext('2d')
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
 
-    canvas.toBlob((blob) => {
-      if (blob) {
-        const file = new File([blob], 'camera_capture.jpg', { type: 'image/jpeg' })
-        processFile(file)
-      }
-    }, 'image/jpeg', 0.9)
+    canvas.toBlob(
+      (blob) => {
+        if (blob) {
+          const file = new File([blob], 'camera_capture.jpg', { type: 'image/jpeg' })
+          processFile(file)
+        }
+      },
+      'image/jpeg',
+      0.9
+    )
   }
 
   return (
-    <div className="space-y-4 max-w-3xl mx-auto p-4">
-      {/* Header Banner */}
-      <div className="p-4 glass-panel rounded-lg flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-4 max-w-3xl mx-auto">
+      {/* Header */}
+      <div className="p-5 surface-card flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h3 className="text-sm font-semibold text-[var(--text-pri)] flex items-center gap-2">
-            <Camera className="w-4 h-4 text-[var(--accent)]" />
-            Image Digitizer
-            <span className="mono text-[10px] px-1.5 py-0.5 rounded bg-[#21262d] text-[var(--text-sec)] border border-[#30363d]">
-              CV ENGINE
-            </span>
-          </h3>
-          <p className="text-xs text-[var(--text-sec)] mt-0.5">
-            Capture graph with camera, upload file, or press <kbd className="mono px-1 py-0.5 rounded bg-[#21262d] text-[var(--text-pri)] text-[10px] border border-[#30363d]">Ctrl+V</kbd>
+          <h2 className="text-base font-medium text-[var(--text-pri)]">Chart digitizer</h2>
+          <p className="text-sm text-[var(--text-sec)] mt-1">
+            Upload a chart image, capture from camera, or paste with{' '}
+            <kbd className="keycap">Ctrl</kbd> + <kbd className="keycap">V</kbd>
           </p>
         </div>
 
-        {/* Source Mode Switcher */}
-        <div className="flex bg-[#0d1117] p-1 rounded-md border border-[#30363d]">
-          <button
-            onClick={() => setActiveSource('camera')}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-all ${
-              activeSource === 'camera'
-                ? 'bg-[#21262d] text-[var(--text-pri)] border border-[#388bfd]/50'
-                : 'text-[var(--text-sec)] hover:text-[var(--text-pri)]'
-            }`}
-          >
-            <Camera className="w-3.5 h-3.5" />
-            Camera
-          </button>
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)]">
           <button
             onClick={() => setActiveSource('upload')}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-all ${
+            className={`h-8 px-3 rounded-md inline-flex items-center gap-2 text-xs font-medium transition-colors ${
               activeSource === 'upload'
-                ? 'bg-[#21262d] text-[var(--text-pri)] border border-[#388bfd]/50'
+                ? 'bg-[var(--surface-raised)] text-[var(--text-pri)]'
                 : 'text-[var(--text-sec)] hover:text-[var(--text-pri)]'
             }`}
           >
-            <Upload className="w-3.5 h-3.5" />
-            Upload
+            <Upload className="w-4 h-4 stroke-[1.5] text-[var(--text-muted)]" />
+            <span>Upload</span>
+          </button>
+          <button
+            onClick={() => setActiveSource('camera')}
+            className={`h-8 px-3 rounded-md inline-flex items-center gap-2 text-xs font-medium transition-colors ${
+              activeSource === 'camera'
+                ? 'bg-[var(--surface-raised)] text-[var(--text-pri)]'
+                : 'text-[var(--text-sec)] hover:text-[var(--text-pri)]'
+            }`}
+          >
+            <Camera className="w-4 h-4 stroke-[1.5] text-[var(--text-muted)]" />
+            <span>Camera</span>
           </button>
         </div>
       </div>
 
-      {/* Main Scanner Stage */}
-      <div className="glass-panel rounded-lg p-5">
+      {/* Main stage */}
+      <div className="surface-card p-6">
         {activeSource === 'camera' ? (
-          <div className="space-y-3">
-            <div className="relative rounded-lg overflow-hidden bg-[#0d1117] border border-[#30363d] aspect-video flex items-center justify-center">
+          <div className="space-y-4">
+            <div className="relative rounded-lg overflow-hidden bg-[var(--bg-deep)] border border-[var(--border)] aspect-video flex items-center justify-center">
               <video
                 ref={videoRef}
                 autoPlay
@@ -182,14 +174,11 @@ export default function ScannerStudio({ onDataExtracted, onNavigateToStudio }) {
                 className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
               />
               {!cameraActive && (
-                <div className="text-center p-6 space-y-2">
-                  <Camera className="w-8 h-8 text-[var(--text-muted)] mx-auto" />
-                  <p className="text-xs text-[var(--text-sec)]">Camera is standby or inactive</p>
-                  <button
-                    onClick={startCamera}
-                    className="px-3 py-1 rounded bg-[#21262d] hover:bg-[#30363d] text-xs font-medium text-[var(--text-pri)] border border-[#30363d] transition-colors"
-                  >
-                    Start Camera
+                <div className="text-center p-6 space-y-3">
+                  <Camera className="w-6 h-6 stroke-[1.5] text-[var(--text-muted)] mx-auto" />
+                  <p className="text-sm text-[var(--text-sec)]">Camera is not active</p>
+                  <button onClick={startCamera} className="btn-secondary h-9 px-4 text-xs">
+                    Start camera
                   </button>
                 </div>
               )}
@@ -197,14 +186,14 @@ export default function ScannerStudio({ onDataExtracted, onNavigateToStudio }) {
             </div>
 
             {cameraActive && (
-              <div className="flex items-center justify-center gap-2">
+              <div className="flex justify-center">
                 <button
                   onClick={handleCapturePhoto}
                   disabled={loading}
-                  className="px-4 py-2 bg-[#238636] hover:bg-[#2ea043] disabled:opacity-40 text-white rounded text-xs font-semibold flex items-center gap-2 transition-colors"
+                  className="btn-primary h-10 px-5 text-sm inline-flex items-center gap-2 disabled:opacity-40"
                 >
-                  <Camera className="w-4 h-4" />
-                  Capture & Digitize
+                  <Camera className="w-4 h-4 stroke-[1.5]" />
+                  <span>Capture and digitize</span>
                 </button>
               </div>
             )}
@@ -221,10 +210,10 @@ export default function ScannerStudio({ onDataExtracted, onNavigateToStudio }) {
               setDragOver(false)
               if (e.dataTransfer.files?.[0]) processFile(e.dataTransfer.files[0])
             }}
-            className={`border border-dashed rounded-lg p-8 text-center transition-colors ${
+            className={`border border-dashed rounded-lg p-10 text-center transition-colors ${
               dragOver
-                ? 'border-[var(--accent)] bg-[#388bfd]/5'
-                : 'border-[#30363d] hover:border-[#8b949e] bg-[#0d1117]/60'
+                ? 'border-[var(--accent)] bg-[var(--accent-muted)]'
+                : 'border-[var(--border-strong)] bg-[var(--bg-deep)]'
             }`}
           >
             <input
@@ -232,11 +221,14 @@ export default function ScannerStudio({ onDataExtracted, onNavigateToStudio }) {
               type="file"
               accept="image/*"
               className="hidden"
-              onChange={(e) => e.target.files?.[0] && processFile(e.target.files[0])}
+              onChange={(e) => {
+                if (e.target.files?.[0]) processFile(e.target.files[0])
+                e.target.value = ''
+              }}
             />
-            <Upload className="w-8 h-8 text-[var(--text-muted)] mx-auto mb-2" />
-            <p className="text-xs font-medium text-[var(--text-pri)]">
-              Drag and drop image here, or{' '}
+            <Upload className="w-6 h-6 stroke-[1.5] text-[var(--text-muted)] mx-auto mb-3" />
+            <p className="text-sm text-[var(--text-pri)]">
+              Drop a chart image here, or{' '}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -245,52 +237,49 @@ export default function ScannerStudio({ onDataExtracted, onNavigateToStudio }) {
                 browse files
               </button>
             </p>
-            <p className="text-[11px] text-[var(--text-muted)] mt-1">
-              Supports PNG, JPG, WEBP.
-            </p>
+            <p className="text-xs text-[var(--text-muted)] mt-1">PNG, JPG, or WEBP up to 12 MB</p>
           </div>
         )}
 
-        {/* Status Message */}
         {loading && (
-          <div className="mt-4 p-3 rounded bg-[#161b22] border border-[#30363d] flex items-center gap-2 text-xs text-[var(--text-sec)]">
-            <RefreshCw className="w-4 h-4 animate-spin text-[var(--accent)] shrink-0" />
+          <div className="mt-4 p-3 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)] flex items-center gap-2.5 text-xs text-[var(--text-sec)]">
+            <RefreshCw className="w-4 h-4 stroke-[1.5] animate-spin text-[var(--accent)] shrink-0" />
             <span>{statusMsg}</span>
           </div>
         )}
 
         {errorMsg && (
-          <div className="mt-4 p-3 rounded bg-[#2a1215] border border-[#f85149]/40 flex items-center gap-2 text-xs text-[#ff7b72]">
-            <AlertCircle className="w-4 h-4 shrink-0" />
+          <div className="mt-4 p-3 rounded-lg bg-[#241617] border border-[var(--danger)]/30 flex items-center gap-2.5 text-xs text-[#f29b9e]">
+            <AlertCircle className="w-4 h-4 stroke-[1.5] shrink-0 text-[var(--danger)]" />
             <span>{errorMsg}</span>
           </div>
         )}
 
-        {/* Extraction Result */}
         {lastScanned && !loading && (
-          <div className="mt-4 p-3.5 rounded bg-[#161b22] border border-[#30363d] space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--success)]">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Extracted {lastScanned.x?.length || 0} Data Points</span>
+          <div className="mt-4 p-4 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-pri)]">
+                <CheckCircle2 className="w-4 h-4 stroke-[1.5] text-[var(--success)]" />
+                <span>Extracted {lastScanned.x?.length || 0} coordinates</span>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => onNavigateToStudio('2d')}
-                  className="px-2.5 py-1 rounded bg-[#21262d] hover:bg-[#30363d] border border-[#30363d] text-xs text-[var(--text-pri)] transition-colors"
+                  className="btn-secondary h-8 px-3 text-xs"
                 >
-                  View in 2D
+                  Open in 2D
                 </button>
                 <button
                   onClick={() => onNavigateToStudio('3d')}
-                  className="px-2.5 py-1 rounded bg-[#238636] hover:bg-[#2ea043] text-xs text-white transition-colors"
+                  className="btn-primary h-8 px-3 text-xs"
                 >
-                  View in 3D
+                  Open in 3D
                 </button>
               </div>
             </div>
-            <div className="mono text-[11px] text-[var(--text-muted)] truncate">
-              X: [{lastScanned.x.slice(0, 8).join(', ')}{lastScanned.x.length > 8 ? '...' : ''}]
+            <div className="mono text-xs text-[var(--text-muted)] truncate">
+              x: [{lastScanned.x.slice(0, 8).join(', ')}
+              {lastScanned.x.length > 8 ? ', ...' : ''}]
             </div>
           </div>
         )}
